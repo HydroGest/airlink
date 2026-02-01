@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="theme-color" content="#000000">
+    
+    <title>AirLink</title>
+    <style>
+        :root {
+            /* Apple System Colors */
+            --bg: #000000;
+            --surface: rgba(28, 28, 30, 0.85);
+            --primary: #0A84FF;
+            --success: #32D74B;
+            --destructive: #FF453A;
+            --text-primary: #FFFFFF;
+            --text-secondary: #8E8E93;
+            
+            /* Safe Area Insets */
+            --safe-top: env(safe-area-inset-top, 20px);
+            --safe-bottom: env(safe-area-inset-bottom, 20px);
+        }
+
+        /* 基础重置 */
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; outline: none; }
+        body { 
+            margin: 0; background: var(--bg); color: var(--text-primary); 
+            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+            height: 100vh; overflow: hidden; display: flex; flex-direction: column;
+        }
+
+        /* --- UI Components --- */
+
+        /* 1. Dynamic Header (仿灵动岛) */
+        .header-island {
+            position: absolute; top: var(--safe-top); left: 50%; transform: translateX(-50%);
+            height: 36px; padding: 0 16px;
+            background: #2C2C2E; border-radius: 18px;
+            display: flex; align-items: center; justify-content: center; gap: 8px;
+            z-index: 100; transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            font-size: 12px; font-weight: 600; letter-spacing: 0.5px; border: 1px solid rgba(255,255,255,0.1);
+        }
+        .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--destructive); transition: 0.3s; }
+        .status-dot.active { background: var(--success); box-shadow: 0 0 10px var(--success); }
+
+        /* 2. Main Stage (舞台) */
+        .stage {
+            flex: 1; position: relative; width: 100%; height: 100%;
+            display: flex; align-items: center; justify-content: center;
+        }
+        
+        video { width: 100%; height: 100%; object-fit: cover; /* 手机端充满 */ }
+        img { max-width: 100%; max-height: 100%; object-fit: contain; /* 平板端完整显示 */ opacity: 0; transition: opacity 0.4s ease; }
+        img.visible { opacity: 1; }
+
+        /* 3. Controls (操作栏) */
+        .toolbar {
+            position: absolute; bottom: 0; left: 0; width: 100%;
+            height: calc(100px + var(--safe-bottom));
+            padding-bottom: var(--safe-bottom);
+            background: linear-gradient(to top, rgba(0,0,0,0.9), transparent);
+            display: flex; align-items: center; justify-content: center; gap: 24px;
+            z-index: 90;
+        }
+
+        /* Buttons */
+        .btn-shutter {
+            width: 80px; height: 80px; border-radius: 50%;
+            background: white; border: 4px solid rgba(255,255,255,0.3);
+            transition: transform 0.1s;
+        }
+        .btn-shutter:active { transform: scale(0.9); background: #E5E5E5; }
+
+        .btn-action {
+            height: 50px; padding: 0 24px; border-radius: 25px;
+            border: none; font-size: 16px; font-weight: 600;
+            backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+            background: rgba(255,255,255,0.1); color: white;
+            transition: 0.2s;
+        }
+        .btn-action:active { transform: scale(0.95); background: rgba(255,255,255,0.2); }
+        .btn-primary { background: var(--success); color: black; }
+
+        /* 4. Role Selector (模态框) */
+        .modal {
+            position: fixed; inset: 0; background: rgba(0,0,0,0.95);
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            z-index: 999; gap: 30px;
+        }
+        .role-card {
+            width: 280px; padding: 30px; background: #1C1C1E;
+            border-radius: 22px; text-align: center; border: 1px solid #333;
+        }
+        .role-card h3 { margin: 10px 0 5px; font-size: 20px; }
+        .role-card p { color: var(--text-secondary); font-size: 13px; margin: 0; }
+        .emoji-icon { font-size: 48px; display: block; margin-bottom: 10px; }
+
+        /* Flash Animation */
+        .flash-layer { position: fixed; inset: 0; background: white; pointer-events: none; opacity: 0; z-index: 200; }
+        .flash-anim { animation: flash 0.15s ease-out; }
+        @keyframes flash { 0% { opacity: 0.8; } 100% { opacity: 0; } }
+
+    </style>
+</head>
+<body>
+
+    <div id="setupModal" class="modal">
+        <div class="role-card" onclick="App.init('sender')">
+            <span class="emoji-icon">📸</span>
+            <h3>手机端</h3>
+            <p>高清拍摄 · 智能对焦</p>
+        </div>
+        <div class="role-card" onclick="App.init('receiver')">
+            <span class="emoji-icon">📺</span>
+            <h3>平板端</h3>
+            <p>实时接收 · 一键跳转</p>
+        </div>
+    </div>
+
+    <div class="header-island" id="island">
+        <div class="status-dot" id="dot"></div>
+        <span id="statusTxt">Ready</span>
+    </div>
+
+    <div class="flash-layer" id="flash"></div>
+
+    <main class="stage">
+        <video id="camFeed" autoplay playsinline muted style="display:none"></video>
+        <img id="recvImg" style="display:none">
+    </main>
+
+    <footer class="toolbar" id="toolbar" style="display:none"></footer>
+
+<script>
+/**
+ * AirLink Client Core
+ * Design Pattern: Singleton
+ */
+const App = {
+    socket: null,
+    role: null,
+    blobUrl: null,
+    stream: null,
+
+    // 配置参数
+    config: {
+        width: 1920, 
+        height: 1080,
+        quality: 0.75 
+    },
+
+    // 初始化入口
+    init(role) {
+        this.role = role;
+        document.getElementById('setupModal').style.display = 'none';
+        this.connectSocket();
+
+        if (role === 'sender') {
+            this.setupCamera();
+            this.renderSenderUI();
+        } else {
+            document.getElementById('recvImg').style.display = 'block';
+            this.renderReceiverUI();
+        }
+    },
+
+    // 1. 网络层 - 已适配 Go WebSocket
+    connectSocket() {
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const wsUrl = `${protocol}//${window.location.host}/ws?type=${this.role}`;
+        
+        this.socket = new WebSocket(wsUrl);
+        
+        this.socket.onopen = () => {
+            this.updateStatus('Online', true);
+        };
+
+        this.socket.onclose = () => {
+            this.updateStatus('Offline', false);
+            // 自动重连
+            setTimeout(() => this.connectSocket(), 3000);
+        };
+
+        this.socket.onmessage = (event) => {
+            if (this.role === 'receiver') {
+                try {
+                    const packet = JSON.parse(event.data);
+                    this.handleIncoming(packet);
+                } catch (e) {
+                    console.error("数据解析失败", e);
+                }
+            }
+        };
+    },
+
+    // 2. 硬件层
+    async setupCamera() {
+        const video = document.getElementById('camFeed');
+        video.style.display = 'block';
+        video.addEventListener('click', () => this.triggerFocus());
+
+        try {
+            const constraints = {
+                video: {
+                    facingMode: 'environment',
+                    width: { ideal: this.config.width },
+                    height: { ideal: this.config.height }
+                }
+            };
+            
+            this.stream = await navigator.mediaDevices.getUserMedia(constraints);
+            video.srcObject = this.stream;
+            
+            const track = this.stream.getVideoTracks()[0];
+            const capabilities = track.getCapabilities ? track.getCapabilities() : {};
+
+            if (capabilities.focusMode && capabilities.focusMode.includes('continuous')) {
+                track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] })
+                    .catch(e => console.log('Focus constraint warning:', e));
+            }
+        } catch (err) {
+            alert('Camera Error: 确保使用 HTTPS 或 Localhost，且授予权限。');
+        }
+    },
+
+    triggerFocus() {
+        const track = this.stream?.getVideoTracks()[0];
+        if (track && track.applyConstraints) {
+            track.applyConstraints({ advanced: [{ focusMode: 'auto' }] })
+                .then(() => {
+                    setTimeout(() => {
+                        track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+                    }, 200);
+                }).catch(() => {});
+        }
+    },
+
+    // 3. 业务层：拍照与发送
+    captureAndSend() {
+        const video = document.getElementById('camFeed');
+        if (!video.srcObject || !this.socket || this.socket.readyState !== WebSocket.OPEN) return;
+
+        this.haptic(50);
+        this.triggerFlash();
+
+        const canvas = document.createElement('canvas');
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(video, 0, 0);
+
+        const base64 = canvas.toDataURL('image/jpeg', this.config.quality);
+        
+        // 发送 JSON 字符串
+        this.socket.send(JSON.stringify({
+            image: base64,
+            timestamp: Date.now()
+        }));
+    },
+
+    // 4. 业务层：接收与展示
+    handleIncoming(packet) {
+        const img = document.getElementById('recvImg');
+        if (this.blobUrl) URL.revokeObjectURL(this.blobUrl);
+        
+        img.src = packet.image;
+        img.classList.remove('visible');
+        void img.offsetWidth; 
+        img.classList.add('visible');
+        
+        const latency = Date.now() - packet.timestamp;
+        this.updateStatus(`${latency}ms`, true);
+        
+        fetch(packet.image)
+            .then(res => res.blob())
+            .then(blob => this.blobUrl = URL.createObjectURL(blob));
+            
+        this.haptic([30, 50]);
+    },
+
+    // 5. 交互层：保存与跳转
+    saveAndJump() {
+        if (!this.blobUrl) return;
+        
+        const link = document.createElement('a');
+        link.href = this.blobUrl;
+        link.download = `AirLink_${Date.now()}.jpg`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        
+        const btn = document.getElementById('saveBtn');
+        const oldTxt = btn.innerText;
+        btn.style.background = 'white';
+        btn.innerText = '✅ Saved';
+        
+        setTimeout(() => {
+            window.location.href = "zuoyebang://";
+            setTimeout(() => {
+                btn.style.background = '';
+                btn.innerText = oldTxt;
+            }, 1500);
+        }, 600);
+    },
+
+    // --- UI Helpers ---
+    renderSenderUI() {
+        const bar = document.getElementById('toolbar');
+        bar.style.display = 'flex';
+        bar.innerHTML = `<button class="btn-shutter" onclick="App.captureAndSend()"></button>`;
+    },
+
+    renderReceiverUI() {
+        const bar = document.getElementById('toolbar');
+        bar.style.display = 'flex';
+        bar.innerHTML = `
+            <button class="btn-action" onclick="location.reload()">Reset</button>
+            <button class="btn-action btn-primary" id="saveBtn" onclick="App.saveAndJump()">Save & Open</button>
+        `;
+    },
+
+    updateStatus(text, active) {
+        const el = document.getElementById('island');
+        const dot = document.getElementById('dot');
+        const txt = document.getElementById('statusTxt');
+        
+        dot.className = active ? 'status-dot active' : 'status-dot';
+        txt.innerText = text;
+        
+        el.style.transform = 'translateX(-50%) scale(1.05)';
+        setTimeout(() => el.style.transform = 'translateX(-50%) scale(1)', 200);
+    },
+
+    triggerFlash() {
+        const f = document.getElementById('flash');
+        f.classList.remove('flash-anim');
+        void f.offsetWidth;
+        f.classList.add('flash-anim');
+    },
+
+    haptic(pattern) {
+        if (navigator.vibrate) navigator.vibrate(pattern);
+    }
+};
+</script>
+</body>
+</html>
